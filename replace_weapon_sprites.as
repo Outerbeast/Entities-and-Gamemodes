@@ -1,162 +1,233 @@
 /* Script to override hud sprites for weapons with your custom ones
-Usage:-
-Call this code in MapInit block in your map script:
 
-" REPLACE_WEAPON_SPRITES::SetReplacements( "path/to/sprites", "hudsprite01;sub/hudsprite02", "subfolder/weapon_balls;other/weapon_pants;weapon_..." ); "
--First parameter: base folder, relative to "sprites/" - you can put "" if you're not using it
--Second parameter: semicolon seperated list of the .spr files, each relative to the base folder (subfolders allowed, e.g. "borg/dktag640hud1")
--Final parameter: semicolon seperated list of the weapon .txt files, each relative to the base folder (subfolders allowed, e.g. "borg/weapon_crowbar").
- The weapon classname is taken from the last part of the entry, so "borg/weapon_crowbar" replaces weapon_crowbar using sprites/<base>/borg/weapon_crowbar.txt
+USAGE:
+
+.CFG METHOD (RECOMMENDED):
+
+1- #include this script in your main script (preferably at the bottom of the rest of the #includes)
+
+2- In the map .cfg, AFTER the map_script line (preferably bottom of the file), add one line per replacement like so:
+
+as_command rws_add <base folder>,<sprites;sprites>,<weapon txt files;txt>
 
 Example:
-REPLACE_WEAPON_SPRITES::SetReplacements( "scmod/bg/wpn", "borg/dktag640hud1;demon/dktag640hud4;special/phaser640hud2;phaser640hud5", "borg/weapon_crowbar;demon/weapon_gauss" );
+as_command rws_add borgcube,dktag/640hud1;dktag/640hud4,weapon_crowbar
 
-NOTE: the sprite paths written INSIDE the weapon .txt files are not touched by this script, they must point to the right .spr yourself.
-You can call SetReplacements as many times as you like in MapInit, one call per weapon or group of weapons. Each call ADDS to the previous ones.
+This replaces crowbars huds with "sprites/borgcube/weapon_crowbar.txt"
+And precaches the required sprites from that txt file: "borgcube/dktag/640hud1.spr"
+
+- First parameter: base folder, relative to "sprites/" - you can put "" if you're not using it or want to specify specific folders in the other 2 parameters
+- Second parameter: semicolon separated list of the .spr files, each relative to the base folder (subfolders allowed, e.g. "basefolder/huehue/640hud1" if you have the basefolder blank or "huehue/640hud1" for a subfolder from the base folder)
+- Final parameter: semicolon separated list of the weapon .txt files, each relative to the base folder (same as before).
+
+Use a single "-" for "no base folder". Example:
+as_command rws_add -,ins2/melee_shovel,scmod/bg/wpn/undead/weapon_pipewrench
+
+3- The lines can be repeated as many times as needed to form a list, each one is added to the previous ones
+If two lines use the same weapon, the last one wins
+
+
+SCRIPT METHOD:
+
+1- Call this code in MapInit block in your map script:
+
+REPLACE_WEAPON_SPRITES::SetReplacements( "path/to/basefolder", "hudsprite01;subfolder/hudsprite02", "subfolder/weapon_balls;../weapon_pants;weapon_penis" );
+
+Example:
+REPLACE_WEAPON_SPRITES::SetReplacements( "scmod/bg/wpn", "640hud1;demon/640hud4;special/phaser640hud2;phaser640hud5", "borg/weapon_crowbar;demon/weapon_gauss" );
+
+2- You can call SetReplacements as many times as you like in MapInit, one call per weapon or group of weapons. Each call ADDS to the previous ones.
 If the same weapon classname is set in more than one call, the latest call wins.
 
-If for some reason you want to disable sprites being replaced for certain maps, use this cvar followed by a semicolon seperated
-list of weapons you want ignored:
 
-"as_command rws_ignore_weapons weapon_balls;weapon_pants;weapon_..."
+NOTES: 
+1- The sprite paths written INSIDE the weapon .txt files (of the Final parameter) are not touched by this script, they must point to the right .spr yourself and those are what you point to in the Second parameter.
+2- If for some reason you want to disable sprites being replaced for certain maps, use this cvar followed by a semicolon seperated list of weapons you want ignored (inside the .cfg files of the maps):
 
-- Outerbeast
+as_command rws_ignore_weapons weapon_balls;weapon_pants;weapon_...
 
-I have modified the script so it can take different folder paths for the .txt files as well, and the function can be called many times and it will add up instead of override the last list, which was much needed for multimap multireplacement mix/matching different weapon replacements in the main script - Garompa
-
-CHANGES from the original version (each one is also marked with [CHANGE] where it happens in the code):
-1. The weapon .txt entries can now contain subfolders (e.g. "borg/weapon_crowbar"), before they could only be located directly in the base folder.
-   The classname is now taken from the last part of the entry, and the full path is stored per weapon.
-2. SetReplacements can be called multiple times. Before, every call overwrote the weapon list (and the shared folder path), so only the last call worked.
-3. The hooks are only registered once, no matter how many times SetReplacements is called. Before they were registered on every call.
-4. Empty entries in the lists (e.g. from a trailing ";") are skipped instead of being precached/registered.
 */
+
 CCVar cvarIgnoreWeaponSprReplacement( "rws_ignore_weapons", "", "Prevent this weapon from getting custom sprites in this map", ConCommandFlag::AdminOnly );
+
+CConCommand cmdAddReplacement( "rws_add", "Adds a weapon hud replacement: rws_add <base folder>,<sprites separated by ;>,<weapon txts separated by ;>", @REPLACE_WEAPON_SPRITES::RwsAddCallback );
 
 namespace REPLACE_WEAPON_SPRITES
 {
 
-// [CHANGE] The global "string strDirPath" was removed. A single shared folder was the reason every weapon had to be in the same folder,
-// and it got overwritten by each call. The folder is now a local variable in SetReplacements and gets baked into each weapon's own path below.
-array<string> STR_WEAPONS;      // [CHANGE] Weapon classnames only, e.g. "weapon_crowbar". Used for lookups, same purpose as before.
-array<string> STR_WEAPON_PATHS; // [CHANGE] NEW: path of each weapon's .txt relative to "sprites/", without extension, e.g. "scmod/bg/wpn/borg/weapon_crowbar". Same index as STR_WEAPONS.
-bool blHooksRegistered = false; // [CHANGE] NEW: makes sure the hooks are registered only once, since SetReplacements can now be called many times.
+	array<string> STR_WEAPONS;      // classnames, e.g. "weapon_crowbar"
+	array<string> STR_WEAPON_PATHS; // matching paths relative to "sprites/", without extension, e.g. "customfolder/weapon_crowbar"
 
-void SetReplacements(string strRootIn = "", string strHudSprs = "", string strWeapons = "")
-{
-    if( strHudSprs == "" || strWeapons == "" )
-        return;
+	bool blHooksRegistered = false;
 
-    // [CHANGE] strDirPath is now local (it used to be the global above) so one call can't affect the folders used by another call.
-    const string strDirPath = strRootIn == "" ? "" : strRootIn + "/";
-    // [CHANGE] The weapon list is now split into a local array of entries (can include subfolders) instead of directly overwriting the global STR_WEAPONS.
-    const array<string> STR_HUD_SPRS = strHudSprs.Split( ";" );
-    const array<string> STR_WPN_ENTRIES = strWeapons.Split( ";" );
+	void SetReplacements(string strRootIn = "", string strHudSprs = "", string strWeapons = "")
+	{
+		if( strHudSprs == "" || strWeapons == "" )
+			return;
 
-    if( STR_HUD_SPRS.length() < 1 || STR_WPN_ENTRIES.length() < 1 )
-        return;
+		const string strDirPath = strRootIn == "" ? "" : strRootIn + "/";
+		const array<string> STR_HUD_SPRS = strHudSprs.Split( ";" );
+		const array<string> STR_WPN_ENTRIES = strWeapons.Split( ";" );
 
-    // [CHANGE] The old code reset the weapon lists here on every call (by assigning STR_WEAPONS). That is intentionally gone,
-    // the lists now keep what earlier calls added, so many calls can be combined in MapInit.
+		if( STR_HUD_SPRS.length() < 1 || STR_WPN_ENTRIES.length() < 1 )
+			return;
 
-    for( uint i = 0; i < STR_HUD_SPRS.length(); i++ )
-    {
-        // [CHANGE] Skip empty entries, e.g. caused by a trailing ";" in the list, so we don't precache a nonexistent file.
-        if( STR_HUD_SPRS[i] == "" )
-            continue;
+		for( uint i = 0; i < STR_HUD_SPRS.length(); i++ )
+		{
+			if( STR_HUD_SPRS[i] == "" )
+				continue;
 
-        // Sprites can be in subfolders of the base folder, e.g. "borg/dktag640hud1" (the "/" is just part of the string)
-        g_Game.PrecacheModel( "sprites/" + strDirPath + STR_HUD_SPRS[i] + ".spr" );
-        g_Game.PrecacheGeneric( "sprites/" + strDirPath + STR_HUD_SPRS[i] + ".spr" );
-    }
+			g_Game.PrecacheModel( "sprites/" + strDirPath + STR_HUD_SPRS[i] + ".spr" );
+			g_Game.PrecacheGeneric( "sprites/" + strDirPath + STR_HUD_SPRS[i] + ".spr" );
+		}
 
-    for( uint j = 0; j < STR_WPN_ENTRIES.length(); j++ )
-    {
-        // [CHANGE] Skip empty entries (same reason as above)
-        if( STR_WPN_ENTRIES[j] == "" )
-            continue;
+		for( uint j = 0; j < STR_WPN_ENTRIES.length(); j++ )
+		{
+			if( STR_WPN_ENTRIES[j] == "" )
+				continue;
 
-        // [CHANGE] The entry can now contain subfolders, e.g. "borg/weapon_crowbar". The weapon classname is the last segment ("weapon_crowbar"),
-        // since that is the name the game knows the weapon by and the name the .txt file must have.
-        const array<string> STR_PARTS = STR_WPN_ENTRIES[j].Split( "/" );
-        const string strClassname = STR_PARTS[STR_PARTS.length() - 1];
+			// Classname is the last segment of the entry
+			const array<string> STR_PARTS = STR_WPN_ENTRIES[j].Split( "/" );
+			const string strClassname = STR_PARTS[STR_PARTS.length() - 1];
 
-        if( strClassname == "" )
-            continue;
+			if( strClassname == "" )
+				continue;
 
-        // [CHANGE] Full path of this weapon's .txt relative to "sprites/", saved together with the classname so each weapon remembers its own folder.
-        const string strFullPath = strDirPath + STR_WPN_ENTRIES[j];
-        const int iExisting = STR_WEAPONS.find( strClassname );
+			const string strFullPath = strDirPath + STR_WPN_ENTRIES[j];
 
-        if( iExisting >= 0 )
-            STR_WEAPON_PATHS[iExisting] = strFullPath; // [CHANGE] Same weapon was already set by an earlier call: replace its path, latest call wins
-        else
-        {
-            // [CHANGE] New weapon: append the classname and its path to the lists (same index in both)
-            STR_WEAPONS.insertLast( strClassname );
-            STR_WEAPON_PATHS.insertLast( strFullPath );
-        }
+			const int iExisting = STR_WEAPONS.find( strClassname );
 
-        g_Game.PrecacheGeneric( "sprites/" + strFullPath + ".txt" );
-    }
+			if( iExisting >= 0 )
+				STR_WEAPON_PATHS[iExisting] = strFullPath; // same weapon set again: latest call wins
+			else
+			{
+				STR_WEAPONS.insertLast( strClassname );
+				STR_WEAPON_PATHS.insertLast( strFullPath );
+			}
 
-    // [CHANGE] Hooks were registered on every call before, which would register them multiple times now that the function can be called repeatedly
-    if( blHooksRegistered )
-        return;
+			g_Game.PrecacheGeneric( "sprites/" + strFullPath + ".txt" );
+		}
 
-    g_Hooks.RegisterHook( Hooks::Player::PlayerSpawn, PlayerJoined );
-    g_Hooks.RegisterHook( Hooks::Player::ClientPutInServer, PlayerJoined );
-    g_Hooks.RegisterHook( Hooks::PickupObject::Collected, ItemCollected );
-    blHooksRegistered = true;
+		if( blHooksRegistered )
+			return;
+
+		blHooksRegistered =  
+        g_Hooks.RegisterHook( Hooks::Player::PlayerSpawn, PlayerJoined ) &&
+        g_Hooks.RegisterHook( Hooks::Player::ClientPutInServer, PlayerJoined ) &&
+        g_Hooks.RegisterHook( Hooks::PickupObject::CanCollect, CanCollectWeapon ) &&
+        g_Hooks.RegisterHook( Hooks::PickupObject::Collected, ItemCollected );
+	}
+
+	// True if the weapon is in the rws_ignore_weapons list
+	bool IsIgnored(const string& in strClassname)
+	{
+		return cvarIgnoreWeaponSprReplacement.GetString() != "" && cvarIgnoreWeaponSprReplacement.GetString().Split( ";" ).find( strClassname ) >= 0;
+	}
+
+	// Loads the replacement hud on a weapon the player holds. Used for weapons the player already has when spawning, and after a pickup (see ItemCollected)
+	void ChangeWpnHudSpr(EHandle hPlayer, EHandle hWeapon)
+	{
+		if( !hPlayer || !hWeapon )
+			return;
+
+		CBasePlayerWeapon@ pWeapon = cast<CBasePlayerWeapon@>( hWeapon.GetEntity() );
+
+		if( pWeapon is null )
+			return;
+
+		const int iIndex = STR_WEAPONS.find( pWeapon.GetClassname() );
+
+		if( iIndex >= 0 )
+		{
+			if( IsIgnored( pWeapon.GetClassname() ) )
+				return;
+
+			pWeapon.LoadSprites( cast<CBasePlayer@>( hPlayer.GetEntity() ), STR_WEAPON_PATHS[iIndex] );
+		}
+	}
+
+	HookReturnCode PlayerJoined(CBasePlayer@ pPlayer)
+	{
+		if( pPlayer is null )
+			return HOOK_CONTINUE;
+		// !-BUG-!: HasNamedPlayerItem handle is not valid when the player spawns (assuming), must get it a millisecond later
+		for( uint i = 0; i < STR_WEAPONS.length(); i++ )
+			g_Scheduler.SetTimeout( "ChangeWpnHudSpr", 0.5f, EHandle( pPlayer ), EHandle( pPlayer.HasNamedPlayerItem( STR_WEAPONS[i] ) ) );
+
+		return HOOK_CONTINUE;
+	}
+
+	// Runs right before a player collects a pickup. For a listed weapon, the engine's own CustomSpriteDir keyvalue is cleared.
+	// Weapons that had CustomSpriteDir set in the map used to end up with a broken sprite. With the keyvalue empty the engine doesn't load a hud or loads the default from the sprites folder so it is ignored and the script's replacement is loaded succesfully 
+	// On weapons that never had the keyvalue this changes nothing. Use rws_ignore_weapons for weapons that must keep the CustomSpriteDir hud.
+	HookReturnCode CanCollectWeapon(CBaseEntity@ pPickup, CBaseEntity@ pOther, bool& out bResult)
+	{
+		if( pPickup is null || pOther is null || !pOther.IsPlayer() || cast<CBasePlayerWeapon@>( pPickup ) is null )
+			return HOOK_CONTINUE;
+
+		const string strClassname = pPickup.GetClassname();
+
+		if( STR_WEAPONS.find( strClassname ) < 0 || IsIgnored( strClassname ) )
+			return HOOK_CONTINUE;
+
+		g_EntityFuncs.DispatchKeyValue( pPickup.edict(), "CustomSpriteDir", "" );
+
+		return HOOK_CONTINUE; // Not handled by us: the pickup goes ahead as usual
+	}
+
+	// Runs after a player collected a pickup. Loads the replacement hud on the weapon, the way the script always did. Maps made with the old versions of this script keep working, including weapons that never had CustomSpriteDir set
+	HookReturnCode ItemCollected(CBaseEntity@ pPickup, CBaseEntity@ pOther)
+	{
+		if( pPickup is null || pOther is null || !pOther.IsPlayer() || cast<CBasePlayerWeapon@>( pPickup ) is null )
+			return HOOK_CONTINUE;
+
+		ChangeWpnHudSpr( pOther, pPickup );
+
+		return HOOK_CONTINUE;
+	}
+	
+	// Replacements defined in the map cfg (rws_add) 
+	// ===================================== 
+
+	// Turns one "base,sprites,weapons" entry into a SetReplacements call. Returns false if the entry doesn't have 3 fields
+	bool AddEntry(const string& in strEntry)
+	{
+		const array<string> STR_FIELDS = strEntry.Split( "," );
+
+		if( STR_FIELDS.length() != 3 )
+			return false;
+
+		string strBase = STR_FIELDS[0];
+		string strSprs = STR_FIELDS[1];
+		string strWpns = STR_FIELDS[2];
+		strBase.Trim();
+		strSprs.Trim();
+		strWpns.Trim();
+
+		if( strBase == "-" )
+			strBase = "";
+
+		SetReplacements( strBase, strSprs, strWpns );
+
+		return true;
+	}
+
+	// Runs every time a "as_command rws_add ..." line is executed by the cfg. The replacement is applied right away
+	void RwsAddCallback(const CCommand@ args)
+	{
+		string strEntry;
+
+		// Argument 0 is the command name. Everything after it is joined back together, in case the line had spaces
+		for( int i = 1; i < args.ArgC(); i++ )
+			strEntry += args.Arg( i );
+
+		if( strEntry == "" )
+			return;
+
+		AddEntry( strEntry ); // returns false for a badly written line, which is simply skipped
+	}
+
 }
 
-void ChangeWpnHudSpr(EHandle hPlayer, EHandle hWeapon)
-{
-    if( !hPlayer || !hWeapon )
-        return;
-
-    CBasePlayerWeapon@ pWeapon = cast<CBasePlayerWeapon@>( hWeapon.GetEntity() );
-
-    if( pWeapon is null )
-        return;
-
-    // [CHANGE] We need the index (not just whether it exists) to get the matching path from STR_WEAPON_PATHS
-    const int iIndex = STR_WEAPONS.find( pWeapon.GetClassname() );
-
-    if( iIndex >= 0 )
-    {
-        if( cvarIgnoreWeaponSprReplacement.GetString() != "" && 
-            cvarIgnoreWeaponSprReplacement.GetString().Split( ";" ).find( pWeapon.GetClassname() ) >= 0 )
-                return;
-
-        // [CHANGE] Load this weapon's own stored path, instead of the old shared "strDirPath + classname"
-        pWeapon.LoadSprites( cast<CBasePlayer@>( hPlayer.GetEntity() ), STR_WEAPON_PATHS[iIndex] );
-    }
-}
-
-// Unchanged from the original
-HookReturnCode PlayerJoined(CBasePlayer@ pPlayer)
-{
-    if( pPlayer is null )
-        return HOOK_CONTINUE;
-    // !-BUG-!: HasNamedPlayerItem handle is not valid when the player spawns (assuming), must get it a millisecond later
-    for( uint i = 0; i < STR_WEAPONS.length(); i++ )
-        g_Scheduler.SetTimeout( "ChangeWpnHudSpr", 0.5f, EHandle( pPlayer ), EHandle( pPlayer.HasNamedPlayerItem( STR_WEAPONS[i] ) ) );
-
-    return HOOK_CONTINUE;
-}
-
-// Unchanged from the original
-HookReturnCode ItemCollected(CBaseEntity@ pPickup, CBaseEntity@ pOther)
-{
-    if( pPickup is null || pOther is null || !pOther.IsPlayer() || cast<CBasePlayerWeapon@>( pPickup ) is null )
-        return HOOK_CONTINUE;
-
-    ChangeWpnHudSpr( pOther, pPickup );
-
-    return HOOK_CONTINUE;
-}
-
-}
 /* Special thanks to:
 KernCore for scripting support */
