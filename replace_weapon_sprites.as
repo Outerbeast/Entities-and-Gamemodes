@@ -1,54 +1,50 @@
 /* Script to override hud sprites for weapons with your custom ones
-Usage:-
-Call this code in MapInit block in your map script:
 
-REPLACE_WEAPON_SPRITES::SetReplacements( "path/to/basefolder", "hudsprite01;subfolder/hudsprite02", "subfolder/weapon_balls;../weapon_pants;weapon_penis" );
+USAGE:
+
+.CFG METHOD (RECOMMENDED):
+
+1- #include this script in your main script (preferably at the bottom of the rest of the #includes)
+
+2- In the map .cfg, AFTER the map_script line (preferably bottom of the file), add one line per replacement like so:
+
+as_command rws_add <base folder>,<sprites;sprites>,<weapon txt files;txt>
+
+Example:
+as_command rws_add borgcube,dktag/640hud1;dktag/640hud4,weapon_crowbar
+
+This replaces crowbars huds with "sprites/borgcube/weapon_crowbar.txt"
+And precaches the required sprites from that txt file: "borgcube/dktag/640hud1.spr"
 
 - First parameter: base folder, relative to "sprites/" - you can put "" if you're not using it or want to specify specific folders in the other 2 parameters
-- Second parameter: semicolon seperated list of the .spr files, each relative to the base folder (subfolders allowed, e.g. "basefolder/huehue/640hud1" if you have the basefolder blank or "huehue/640hud1" for a subfolder from the base folder)
-- Final parameter: semicolon seperated list of the weapon .txt files, each relative to the base folder (same as before).
+- Second parameter: semicolon separated list of the .spr files, each relative to the base folder (subfolders allowed, e.g. "basefolder/huehue/640hud1" if you have the basefolder blank or "huehue/640hud1" for a subfolder from the base folder)
+- Final parameter: semicolon separated list of the weapon .txt files, each relative to the base folder (same as before).
 
-The weapon classname is taken from the last part of the entry, so "borg/weapon_crowbar" replaces weapon_crowbar using sprites/<base folder>/borg/weapon_crowbar.txt
+Use a single "-" for "no base folder". Example:
+as_command rws_add -,ins2/melee_shovel,scmod/bg/wpn/undead/weapon_pipewrench
+
+3- The lines can be repeated as many times as needed to form a list, each one is added to the previous ones
+If two lines use the same weapon, the last one wins
+
+
+SCRIPT METHOD:
+
+1- Call this code in MapInit block in your map script:
+
+REPLACE_WEAPON_SPRITES::SetReplacements( "path/to/basefolder", "hudsprite01;subfolder/hudsprite02", "subfolder/weapon_balls;../weapon_pants;weapon_penis" );
 
 Example:
 REPLACE_WEAPON_SPRITES::SetReplacements( "scmod/bg/wpn", "640hud1;demon/640hud4;special/phaser640hud2;phaser640hud5", "borg/weapon_crowbar;demon/weapon_gauss" );
 
-NOTE: the sprite paths written INSIDE the weapon .txt files (of the Final parameter) are not touched by this script, they must point to the right .spr yourself and those are what you point to in the Second parameter.
-
-You can call SetReplacements as many times as you like in MapInit, one call per weapon or group of weapons. Each call ADDS to the previous ones.
+2- You can call SetReplacements as many times as you like in MapInit, one call per weapon or group of weapons. Each call ADDS to the previous ones.
 If the same weapon classname is set in more than one call, the latest call wins.
 
-If for some reason you want to disable sprites being replaced for certain maps, use this cvar followed by a semicolon seperated list of weapons you want ignored (inside the .cfg files of the maps):
+
+NOTES: 
+1- The sprite paths written INSIDE the weapon .txt files (of the Final parameter) are not touched by this script, they must point to the right .spr yourself and those are what you point to in the Second parameter.
+2- If for some reason you want to disable sprites being replaced for certain maps, use this cvar followed by a semicolon seperated list of weapons you want ignored (inside the .cfg files of the maps):
 
 as_command rws_ignore_weapons weapon_balls;weapon_pants;weapon_...
-
-- Outerbeast
-
-
-Hey, Garompa here, I have modified the script with the help of Claude (so sue me) so it can:
-- Take different folder paths for the base folder, the .spr file paths and .txt file paths
-- The function can be called many times and it will add to a base list instead of replacing the entire list
-- If the same weapon is present in many calls the last one takes effect, meaning the list replace exists but its per individual weapon classname
-- Added an alternative way to have replacement lists in the .cfg files using as_command lines, this way does not need to call the function in MapInit and enables us to replace sprites per map
-- Fixed the problem where weapons in the world that had CustomSpriteDir keyvalues that were on the list would break the entire sprite for that individual picked up weapon. Now they are overriden by the list properly :)
-- It is entirely backwards compatible with old versions, so any maps that used this script will have it working properly
-
-HOW TO USE THE CFG REPLACEMENT
-- NEW: defining the replacements in the map .cfg with the command rws_add, instead of calling SetReplacements in the map script
-
-Nothing has to be called in MapInit for this, but the script still has to be #include in the main script obviously. 
-In the map cfg, AFTER the map_script line, add one line per replacement like so:
-
-as_command rws_add <base folder>,<sprites;sprites>,<weapon txt files;txt>
-
-The 3 fields are the same ones SetReplacements takes, separated by "," (no spaces). The ";" separators inside the sprites and weapons fields work as they are
-Use a single - for "no base folder". Example:
-
-as_command rws_add borgcube,dktag/640hud1;dktag/640hud4,weapon_crowbar
-as_command rws_add -,ins2/melee_shovel,scmod/bg/wpn/undead/weapon_pipewrench
-
-The lines can be repeated as many times as needed, each one is added to the previous ones
-If two lines use the same weapon, the last one wins
 
 */
 
@@ -60,7 +56,7 @@ namespace REPLACE_WEAPON_SPRITES
 {
 
 	array<string> STR_WEAPONS;      // classnames, e.g. "weapon_crowbar"
-	array<string> STR_WEAPON_PATHS; // matching paths relative to "sprites/", without extension, e.g. "scmod/bg/wpn/borg/weapon_crowbar"
+	array<string> STR_WEAPON_PATHS; // matching paths relative to "sprites/", without extension, e.g. "customfolder/weapon_crowbar"
 
 	bool blHooksRegistered = false;
 
@@ -115,11 +111,11 @@ namespace REPLACE_WEAPON_SPRITES
 		if( blHooksRegistered )
 			return;
 
-		g_Hooks.RegisterHook( Hooks::Player::PlayerSpawn, PlayerJoined );
-		g_Hooks.RegisterHook( Hooks::Player::ClientPutInServer, PlayerJoined );
-		g_Hooks.RegisterHook( Hooks::PickupObject::CanCollect, CanCollectWeapon );
-		g_Hooks.RegisterHook( Hooks::PickupObject::Collected, ItemCollected );
-		blHooksRegistered = true;
+		blHooksRegistered =  
+        g_Hooks.RegisterHook( Hooks::Player::PlayerSpawn, PlayerJoined ) &&
+        g_Hooks.RegisterHook( Hooks::Player::ClientPutInServer, PlayerJoined ) &&
+        g_Hooks.RegisterHook( Hooks::PickupObject::CanCollect, CanCollectWeapon ) &&
+        g_Hooks.RegisterHook( Hooks::PickupObject::Collected, ItemCollected );
 	}
 
 	// True if the weapon is in the rws_ignore_weapons list
@@ -162,8 +158,8 @@ namespace REPLACE_WEAPON_SPRITES
 	}
 
 	// Runs right before a player collects a pickup. For a listed weapon, the engine's own CustomSpriteDir keyvalue is cleared.
-	// Weapons that had CustomSpriteDir set in the map used to end up with a broken sprite, because the engine loaded the mapper's hud and the script loaded the replacement on top of it. With the keyvalue empty the engine doesn't load a hud of its own (or loads the default .txt from the sprites/ folder so it is ignored, and only the script's replacement is loaded succesfully (see ItemCollected).
-	// On weapons that never had the keyvalue this changes nothing. Use rws_ignore_weapons for weapons that must keep the mapper's hud.
+	// Weapons that had CustomSpriteDir set in the map used to end up with a broken sprite. With the keyvalue empty the engine doesn't load a hud or loads the default from the sprites folder so it is ignored and the script's replacement is loaded succesfully 
+	// On weapons that never had the keyvalue this changes nothing. Use rws_ignore_weapons for weapons that must keep the CustomSpriteDir hud.
 	HookReturnCode CanCollectWeapon(CBaseEntity@ pPickup, CBaseEntity@ pOther, bool& out bResult)
 	{
 		if( pPickup is null || pOther is null || !pOther.IsPlayer() || cast<CBasePlayerWeapon@>( pPickup ) is null )
