@@ -28,7 +28,6 @@
     - Nothing needs to be called in MapInit
 	- Parameters are written without spaces
     - All the cfg lines end up in one single info_itemswap entity, because the script only supports one list of swaps at a time
-    - If the same item is written in more than one line, the new items of all the lines are put together in one random pick
     - Don't combine this with an info_itemswap placed in the map or with the ItemSwap dictionary function on the same map
 	
 	OR 
