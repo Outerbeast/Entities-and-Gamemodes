@@ -3,47 +3,55 @@
 	info_itemswap - Custom entity that automatically swaps weapons and ammo in the player's loadout and placed in the world.
     by Outerbeast
 
-    Installation:-
+	IMPORTANT: 
+	- Write each old item in one line only or it might cause duplicated weapons
+	- use one method only, using them simultaneously will cause issues and duplicated weapons
+	
+	Installation and usage:
+
+	1- CFG method (recommended)
     - Place in scripts/maps/<your map folder>/
-    - Add:
-    map_script info_itemswap
-    to your map cfg
-	
-    OR
-	
-    - Add:
+    - Add to your main map script header (recommended at the bottom of all the #include):
     #include "info_itemswap"
-	to your main map script header
-	
-    OR
-	
-    - Create a trigger_script with these keys set in your map:
-    "classname" "trigger_script"
-    "m_iszScriptFile" "info_itemswap"
-	
-	OR (recommended)
-	
-	- Add:
-    #include "info_itemswap"
-	to your main map script header (recommended at the bottom of all the #include
 	- Add to the map .cfg file AFTER the map_script line:
-	as_command itemswap weapon_default,weapon_swap1;weapon_swap2
+	as_command itemswap weapon_olditem,weapon_newitem1;item_newitem2;ammo_newitem3
 	
-	example: as_command itemswap weapon_crowbar,weapon_shovel;weapon_pipewrench
-
-
-    Usage:
-	- The keyvalues simply follow this format: 
-	"<old item classname>" for the key
-	"<new item classname>" for the value
+	Example: as_command itemswap weapon_crowbar,weapon_shovel;weapon_pipewrench;weapon_custom
 	
-    Below is an example which swaps the mp5 to m16:
-    "weapon_9mmAR" "weapon_m16"
-	
-    You can add as many weapons and ammo types as you want.
-    Removing this entity, via killtarget, will disable swapping, but it will not undo swaps that have already been done.
+	The keyvalues simply follow this format: 
+	"<old item classname>" for the key (can be a default weapon, ammo or item, or even a custom one)
+	"<new item classname>" for the value (can be a default weapon, ammo or item, or even a custom one)
 
-    Template entity:
+	Note: weapon_9mmAR, ammo_9mmAR and ammo_ARgrenades (the only classnames with capital letters) can also be written in lowercase
+	
+    Important for swapping items from the map cfg:
+    - Nothing needs to be called in MapInit
+	- Parameters are written without spaces
+    - All the cfg lines end up in one single info_itemswap entity, because the script only supports one list of swaps at a time
+    - If the same item is written in more than one line, the new items of all the lines are put together in one random pick
+    - Don't combine this with an info_itemswap placed in the map or with the ItemSwap dictionary function on the same map
+	
+	OR 
+	
+	2- Dictionary method
+    - Place in scripts/maps/<your map folder>/
+    - Add to your map cfg:
+    map_script <your map folder>/info_itemswap
+	- Write the function "ItemSwap" in MapInit: "bool ItemSwap(dictionary dictItems)"
+	Example:
+	    dictionary dictGuns = {
+		{ "weapon_crowbar",	"weapon_knife;weapon_pipewrench" },
+        { "weapon_displacer", "weapon_redeemer" }
+	};
+    ItemSwap( dictGuns );
+	
+    OR
+	
+	3- Map entity method
+    - Place in scripts/maps/<your map folder>/
+    - Add to your main map script header (recommended at the bottom of all the #include):
+    #include "info_itemswap"
+    - Create an info_itemswap entity in the map, follow this template entity:
     !!EPAIRS
     "classname" "info_itemswap"
     "weapon_9mmAR" "weapon_m16"
@@ -51,25 +59,7 @@
     "weapon_crossbow" "weapon_sniperrifle"
     "ammo_crossbow" "ammo_762"
 	
-	If you don't want to use the entity and simply wish to make the item swapping for all maps, you can use the function "ItemSwap" in MapInit
-    "bool ItemSwap(dictionary dictItems)"
-    function recieves a dictionary object following the same format as the entity keyvalues.
-	
-	Example:
-	    dictionary dictGuns = {
-		{ "weapon_crowbar",	"weapon_knife;weapon_pipewrench"	},
-        { "weapon_displacer",	"weapon_redeemer	}
-    };
-    ItemSwap( dictGuns );
-
-
-    Important for swapping items from the map cfg:
-    - Nothing needs to be called in MapInit.
-	- Lines are written without spaces.
-	- weapon_9mmAR, ammo_9mmAR and ammo_ARgrenades (the only classnames with capital letters) can also be written in lowercase. But any custom weapons have to be written with their correct upper/lowercasing
-    - If the same item is written in more than one line, the new items of all the lines are put together in one random pick.
-    - All the cfg lines end up in one single info_itemswap entity, because the script only supports one list of swaps at a time
-    - Don't combine this with an info_itemswap placed in the map or with the ItemSwap function on the same map
+    NOTE: Removing this entity, via killtarget, will disable swapping, but it will not undo swaps that have already been done.
 	
 */
 
@@ -85,92 +75,98 @@ bool RegisterInfoItemSwap()
     g_CustomEntityFuncs.RegisterCustomEntity( "info_itemswap", "info_itemswap" );
     return g_CustomEntityFuncs.IsCustomEntity( "info_itemswap" );
 }
-// Swap items globally, call in MapInit
+
+// Swap items globally, called in MapInit
+// The dictionary is turned into ItemMapping objects and given to the array overload below. Several calls add up to the same list
 bool ItemSwap(dictionary dictItems)
 {
-    if( !g_CustomEntityFuncs.IsCustomEntity( "info_itemswap" ) )
-        return false;
+    const array<string>@ pKeys = dictItems.getKeys();
 
-    return g_EntityFuncs.CreateEntity( "info_itemswap", dictItems ) !is null;
+    for( uint i = 0; i < pKeys.length(); i++ )
+    {
+        string strTo;
+
+        if( dictItems.get( pKeys[i], strTo ) )
+            IM_SWAP_ITEMS.insertLast( ItemMapping( ItemSwapClassname( pKeys[i] ), strTo ) );
+    }
+
+    return ItemSwap( IM_SWAP_ITEMS );
 }
-// The game accepts "weapon_9mmar" as well as "weapon_9mmAR", but the script and the game's own remapping of the player's starting weapons compare classnames exactly.
-// These are the only classnames with capital letters, so they are always converted to their real spelling. Any other classname is returned as it is
+
+// The classnames that have capital letters, with their real spelling. Single source of truth: add any new one here and in ItemSwapClassname
+// The game accepts "weapon_9mmar" as well as "weapon_9mmAR", but the script and the game's own remapping of the player's starting weapons compare classnames exactly
+const string
+    CN_SMG = "weapon_9mmAR",
+    CN_SMG_MAG = "ammo_9mmAR",
+    CN_ARGRENADES = "ammo_ARgrenades";
+	
+// If the given classname is one of the names above, written in any letter case, the real spelling is returned. Any other classname is returned as it is
 string ItemSwapClassname(const string& in strClassname)
 {
-    if( strClassname == "weapon_9mmar" )
-        return "weapon_9mmAR";
+    // ICompare compares without caring about letter case and doesn't change either string
+    if( strClassname.ICompare( CN_SMG ) == 0 )
+        return CN_SMG;
 
-    if( strClassname == "ammo_9mmar" )
-        return "ammo_9mmAR";
+    if( strClassname.ICompare( CN_SMG_MAG ) == 0 )
+        return CN_SMG_MAG;
 
-    if( strClassname == "ammo_argrenades" )
-        return "ammo_ARgrenades";
+    if( strClassname.ICompare( CN_ARGRENADES ) == 0 )
+        return CN_ARGRENADES;
 
     return strClassname;
 }
-// Swaps written in the map cfg with "as_command itemswap <old item>,<new item>"
-dictionary dictCfgItemSwaps;    // old item -> every new item written for it so far, joined with ";"
-EHandle hCfgItemSwap;           // the one info_itemswap entity that holds the cfg swaps
-// Gives one swap to the cfg entity, creating the entity with the first one
-void ApplyCfgItemSwap(const string& in strFrom, const string& in strTo)
+
+
+// The swaps given by the ItemSwap dictionary function and by the map cfg lines ("as_command itemswap <old item>,<new item>")
+
+// the info_itemswap entity uses this same array, it is not a copy
+array<ItemMapping@> IM_SWAP_ITEMS; 
+
+// the info_itemswap entity created by the ItemSwap overload below 
+EHandle hItemSwap;    
+              
+// Same as ItemSwap dictionary above, but takes the mappings as an array of ItemMapping. The entity is created the first time, and keeps using the same array.
+// Call this again after adding more mappings to the array, so the entity prepares the new ones and the game gets the updated list
+bool ItemSwap(array<ItemMapping@>@ pMappings)
 {
-    if( !hCfgItemSwap )
-    {
-        dictionary dictFirst;
-        dictFirst[strFrom] = strTo;
-        hCfgItemSwap = g_EntityFuncs.CreateEntity( "info_itemswap", dictFirst );
-        return;
-    }
-
-    info_itemswap@ pSwap = cast<info_itemswap@>( CastToScriptClass( hCfgItemSwap.GetEntity() ) );
-
-    if( pSwap !is null )
-        pSwap.AddSwap( strFrom, strTo );
-}
-// Adds one "old item,new item" entry. Returns false if the entry doesn't have 2 fields
-bool AddCfgItemSwap(const string& in strEntry)
-{
-    const array<string> STR_FIELDS = strEntry.Split( "," );
-
-    if( STR_FIELDS.length() != 2 )
+    if( pMappings is null || !g_CustomEntityFuncs.IsCustomEntity( "info_itemswap" ) )
         return false;
 
-    string strFrom = STR_FIELDS[0];
-    string strTo = STR_FIELDS[1];
-    strFrom.Trim();
-    strTo.Trim();
+    if( !hItemSwap )
+        hItemSwap = g_EntityFuncs.CreateEntity( "info_itemswap" );
 
-    if( strFrom == "" || strTo == "" )
+    info_itemswap@ pSwap = cast<info_itemswap@>( CastToScriptClass( hItemSwap.GetEntity() ) );
+
+    if( pSwap is null )
         return false;
-    // Same old item written in more than one line: the new items are added to the ones already there
-    const string strKey = ItemSwapClassname( strFrom );
-    string strPrevious;
 
-    if( dictCfgItemSwaps.get( strKey, strPrevious ) )
-        strTo = strPrevious + ";" + strTo;
-
-    dictCfgItemSwaps[strKey] = strTo;
-    ApplyCfgItemSwap( strKey, strTo );
+    pSwap.SetMappings( pMappings );
 
     return true;
 }
-// Runs every time a "as_command itemswap ..." line is executed by the cfg
+
+// Runs for every "as_command itemswap" line in the cfg
 void ItemSwapAddCallback(const CCommand@ args)
 {
-    string strEntry;
-    // Argument 0 is the command name. Everything after it is joined back together, in case the line had spaces
-    for( int i = 1; i < args.ArgC(); i++ )
-        strEntry += args.Arg( i );
+    string strArgs = args.GetArgumentsString();
+	
+	// the string comes with potential whitespace at its ends so we trim
+    strArgs.Trim(); 
 
-    if( strEntry != "" )
-        AddCfgItemSwap( strEntry ); // returns false for a badly written line, which is simply skipped
+    const array<string> STR_PAIR = strArgs.Split( "," );
+
+    if( STR_PAIR.length() != 2 )
+        return;
+
+    IM_SWAP_ITEMS.insertLast( ItemMapping( ItemSwapClassname( STR_PAIR[0] ), STR_PAIR[1] ) );
+    ItemSwap( IM_SWAP_ITEMS );
 }
 
 CConCommand cmdItemSwapAdd( "itemswap", "Adds an item swap: itemswap <old item classname>,<new item classname>[;<another new item for a random pick>]", @ItemSwapAddCallback );
 
 final class info_itemswap : ScriptBaseEntity
 {
-    private array<ItemMapping@> IM_ITEMS;
+    private array<ItemMapping@>@ IM_ITEMS = array<ItemMapping@>();
     private dictionary dictRandItemsTable;
 
     bool KeyValue(const string& in szKey, const string& in szValue)
@@ -183,11 +179,12 @@ final class info_itemswap : ScriptBaseEntity
         return true;
     }
 
-    // The body of the Precache loop, moved here unchanged so AddSwap can reuse it
+    // The body of the Precache loop, moved here unchanged so Precache and SetMappings can share it
     private void PrepareMapping(uint w)
     {
         if( IM_ITEMS[w].get_To() == "" )
             return;
+			
         // handle randomised to-mappings for ItemMapping
         if( IM_ITEMS[w].get_To().Find( ";" ) != String::INVALID_INDEX )
         {
@@ -199,7 +196,8 @@ final class info_itemswap : ScriptBaseEntity
                 @IM_ITEMS[w] = ItemMapping( IM_ITEMS[w].get_From(), randSelection[Math.RandomLong( 0, randSelection.length() - 1 )] );
             }
         }
-        // Probably unecessary.
+		
+        // Probably unecessary?
         g_Game.PrecacheOther( IM_ITEMS[w].get_To() );
     }
 
@@ -211,31 +209,18 @@ final class info_itemswap : ScriptBaseEntity
         BaseClass.Precache();
     }
 
-    // Adds one mapping after the entity has spawned, used for the swaps that the map cfg sends. If the old item already has a mapping it is replaced,
-    // so an item never ends up with two mappings (SwapItem would swap it twice)
-    void AddSwap(const string& in strFromIn, const string& in strTo)
+    // Uses the given array as the list of mappings, instead of the entity's own. The array is shared, not copied, so mappings added to it later are seen by the entity
+    // Calling this again after adding mappings prepares the new ones and gives the updated list to the game
+    void SetMappings(array<ItemMapping@>@ pMappings)
     {
-        const string strFrom = ItemSwapClassname( strFromIn );
-        int iIndex = -1;
+        if( pMappings is null )
+            return;
+
+        @IM_ITEMS = pMappings;
 
         for( uint w = 0; w < IM_ITEMS.length(); w++ )
-        {
-            if( IM_ITEMS[w].get_From() == strFrom )
-            {
-                iIndex = w;
-                break;
-            }
-        }
+            PrepareMapping( w );
 
-        if( iIndex >= 0 )
-            @IM_ITEMS[iIndex] = ItemMapping( strFrom, strTo );
-        else
-        {
-            IM_ITEMS.insertLast( ItemMapping( strFrom, strTo ) );
-            iIndex = IM_ITEMS.length() - 1;
-        }
-
-        PrepareMapping( iIndex );
         g_ClassicMode.SetItemMappings( @IM_ITEMS );
     }
 
@@ -275,6 +260,7 @@ final class info_itemswap : ScriptBaseEntity
                 continue;
 
             string strNewItem = IM_ITEMS[w].get_To();
+			
             // handle randomised to-mappings for spawned items
             if( dictRandItemsTable.exists( strOldClassname ) )
             {
