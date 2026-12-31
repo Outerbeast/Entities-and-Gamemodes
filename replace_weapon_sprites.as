@@ -6,25 +6,27 @@ USAGE:
 
 1- #include this script in your main script (preferably at the bottom of the rest of the #includes)
 
-2- In the map .cfg, AFTER the map_script line (preferably bottom of the file), add one line per replacement like so:
+2- In the map .cfg, AFTER the map_script line (preferably bottom of the file), add one line per sprite replacement like so:
 
-as_command rws_add <base folder>,<sprites;sprites>,<weapon txt files;txt>
+as_command rws_add <base folder> <sprite1> <weapon txt file>
+as_command rws_add <base folder> <sprite2> <weapon txt file>
 
 Example:
-as_command rws_add borgcube,dktag/640hud1;dktag/640hud4,weapon_crowbar
+as_command rws_add borgcube dktag/640hud1 weapon_crowbar
+as_command rws_add borgcube dktag/640hud4 weapon_crowbar
 
 This replaces crowbars huds with "sprites/borgcube/weapon_crowbar.txt"
-And precaches the required sprites from that txt file: "borgcube/dktag/640hud1.spr"
+And precaches the required sprites from that txt file: "borgcube/dktag/640hud1.spr" and "borgcube/dktag/640hud4.spr"
 
-- First parameter: base folder, relative to "sprites/" - you can put "" if you're not using it or want to specify specific folders in the other 2 parameters
-- Second parameter: semicolon separated list of the .spr files, each relative to the base folder (subfolders allowed, e.g. "basefolder/huehue/640hud1" if you have the basefolder blank or "huehue/640hud1" for a subfolder from the base folder)
-- Final parameter: semicolon separated list of the weapon .txt files, each relative to the base folder (same as before).
+- First parameter: base folder, relative to "sprites/", you can put "-" if you're not using it or want to specify specific folders in the other 2 parameters
+- Second parameter: One of the .spr files required, each relative to the base folder (subfolders allowed, e.g. "basefolder/huehue/640hud1" if you have the basefolder blank or "huehue/640hud1" for a subfolder from the base folder)
+- Final parameter: the weapon .txt file, relative to the base folder (same as before).
 
-Use a single "-" for "no base folder". Example:
-as_command rws_add -,ins2/melee_shovel,scmod/bg/wpn/undead/weapon_pipewrench
+Use a single "-" for "no base folder". Useful when you have sprites and .txt files in different folders. Example:
+as_command rws_add - ins2/melee_shovel scmod/bg/wpn/undead/weapon_pipewrench
 
 3- The lines can be repeated as many times as needed to form a list, each one is added to the previous ones
-If two lines use the same weapon, the last one wins
+If two lines use the same weapon, all the listed sprites in those lines are precached, but the last weapon_.txt wins for the replacing rules
 
 
 SCRIPT METHOD:
@@ -60,6 +62,19 @@ namespace REPLACE_WEAPON_SPRITES
 
 	bool blHooksRegistered = false;
 
+	// The game accepts "weapon_9mmar" as well as "weapon_9mmAR", but as text they are different, so a weapon spelled in lowercase never matched the list.
+	// This is the only weapon classname with capital letters. Any spelling of it is converted to the real one, any other classname is returned as it is
+	const string CN_SMG = "weapon_9mmAR";
+
+	string WeaponClassname(const string& in strClassname)
+	{
+		// ICompare compares without caring about letter case and doesn't change either string
+		if( strClassname.ICompare( CN_SMG ) == 0 )
+			return CN_SMG;
+
+		return strClassname;
+	}
+
 	void SetReplacements(string strRootIn = "", string strHudSprs = "", string strWeapons = "")
 	{
 		if( strHudSprs == "" || strWeapons == "" )
@@ -88,7 +103,8 @@ namespace REPLACE_WEAPON_SPRITES
 
 			// Classname is the last segment of the entry
 			const array<string> STR_PARTS = STR_WPN_ENTRIES[j].Split( "/" );
-			const string strClassname = STR_PARTS[STR_PARTS.length() - 1];
+			
+			const string strClassname = WeaponClassname( STR_PARTS[STR_PARTS.length() - 1] );			
 
 			if( strClassname == "" )
 				continue;
@@ -135,7 +151,7 @@ namespace REPLACE_WEAPON_SPRITES
 		if( pWeapon is null )
 			return;
 
-		const int iIndex = STR_WEAPONS.find( pWeapon.GetClassname() );
+		const int iIndex = STR_WEAPONS.find( WeaponClassname( pWeapon.GetClassname() ) );
 
 		if( iIndex >= 0 )
 		{
@@ -145,7 +161,7 @@ namespace REPLACE_WEAPON_SPRITES
 			pWeapon.LoadSprites( cast<CBasePlayer@>( hPlayer.GetEntity() ), STR_WEAPON_PATHS[iIndex] );
 		}
 	}
-
+	
 	HookReturnCode PlayerJoined(CBasePlayer@ pPlayer)
 	{
 		if( pPlayer is null )
@@ -165,9 +181,9 @@ namespace REPLACE_WEAPON_SPRITES
 		if( pPickup is null || pOther is null || !pOther.IsPlayer() || cast<CBasePlayerWeapon@>( pPickup ) is null )
 			return HOOK_CONTINUE;
 
-		const string strClassname = pPickup.GetClassname();
+		const string strClassname = pPickup.GetClassname();		
 
-		if( STR_WEAPONS.find( strClassname ) < 0 || IsIgnored( strClassname ) )
+		if( STR_WEAPONS.find( WeaponClassname( strClassname ) ) < 0 || IsIgnored( strClassname ) )
 			return HOOK_CONTINUE;
 
 		g_EntityFuncs.DispatchKeyValue( pPickup.edict(), "CustomSpriteDir", "" );
@@ -190,6 +206,7 @@ namespace REPLACE_WEAPON_SPRITES
 	// ===================================== 
 
 	// Turns one "base,sprites,weapons" entry into a SetReplacements call. Returns false if the entry doesn't have 3 fields
+	
 	bool AddEntry(const string& in strEntry)
 	{
 		const array<string> STR_FIELDS = strEntry.Split( "," );
@@ -203,30 +220,32 @@ namespace REPLACE_WEAPON_SPRITES
 		strBase.Trim();
 		strSprs.Trim();
 		strWpns.Trim();
-
-		if( strBase == "-" )
-			strBase = "";
-
+		strBase.Trim();
+		if( strBase == "-" || strBase == "" || strBase == " " )
+		strBase = "";
+	
 		SetReplacements( strBase, strSprs, strWpns );
 
 		return true;
 	}
-
+	
 	// Runs every time a "as_command rws_add ..." line is executed by the cfg. The replacement is applied right away
 	void RwsAddCallback(const CCommand@ args)
 	{
-		string strEntry;
-
-		// Argument 0 is the command name. Everything after it is joined back together, in case the line had spaces
-		for( int i = 1; i < args.ArgC(); i++ )
-			strEntry += args.Arg( i );
-
-		if( strEntry == "" )
+		if( args.ArgC() < 4 )
+		{
 			return;
+		}
 
-		AddEntry( strEntry ); // returns false for a badly written line, which is simply skipped
+		string strBase = args.Arg( 1 );
+		string strSprs = args.Arg( 2 );
+		string strWpns = args.Arg( 3 );
+
+		if( strBase == "-" ) strBase = "";
+		
+		SetReplacements( strBase, strSprs, strWpns );
 	}
-
+	
 }
 
 /* Special thanks to:
