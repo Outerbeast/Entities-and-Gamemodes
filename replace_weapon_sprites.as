@@ -6,25 +6,27 @@ USAGE:
 
 1- #include this script in your main script (preferably at the bottom of the rest of the #includes)
 
-2- In the map .cfg, AFTER the map_script line (preferably bottom of the file), add one line per replacement like so:
+2- In the map .cfg, AFTER the map_script line (preferably bottom of the file), add one line per sprite replacement like so:
 
-as_command rws_add <base folder> <sprites;sprites> <weapon txt file>
+as_command rws_add <base folder> <sprite1> <weapon txt file>
+as_command rws_add <base folder> <sprite2> <weapon txt file>
 
 Example:
-as_command rws_add borgcube dktag/640hud1;dktag/640hud4 weapon_crowbar
+as_command rws_add borgcube dktag/640hud1 weapon_crowbar
+as_command rws_add borgcube dktag/640hud4 weapon_crowbar
 
 This replaces crowbars huds with "sprites/borgcube/weapon_crowbar.txt"
-And precaches the required sprites from that txt file: "borgcube/dktag/640hud1.spr"
+And precaches the required sprites from that txt file: "borgcube/dktag/640hud1.spr" and "borgcube/dktag/640hud4.spr"
 
 - First parameter: base folder, relative to "sprites/", you can put "-" if you're not using it or want to specify specific folders in the other 2 parameters
-- Second parameter: semicolon separated list of the .spr files, each relative to the base folder (subfolders allowed, e.g. "basefolder/huehue/640hud1" if you have the basefolder blank or "huehue/640hud1" for a subfolder from the base folder)
+- Second parameter: One of the .spr files required, each relative to the base folder (subfolders allowed, e.g. "basefolder/huehue/640hud1" if you have the basefolder blank or "huehue/640hud1" for a subfolder from the base folder)
 - Final parameter: the weapon .txt file, relative to the base folder (same as before).
 
-Use a single "-" for "no base folder". Example:
+Use a single "-" for "no base folder". Useful when you have sprites and .txt files in different folders. Example:
 as_command rws_add - ins2/melee_shovel scmod/bg/wpn/undead/weapon_pipewrench
 
 3- The lines can be repeated as many times as needed to form a list, each one is added to the previous ones
-If two lines use the same weapon, the last one wins
+If two lines use the same weapon, all the listed sprites in those lines are precached, but the last weapon_.txt wins for the replacing rules
 
 
 SCRIPT METHOD:
